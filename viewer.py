@@ -32,16 +32,30 @@ def _fatal(exc: BaseException) -> None:
     _write_log(f"argv: {sys.argv!r}")
     _write_log(f"executable: {sys.executable}")
     _write_log(tb)
+    head = f"{type(exc).__name__}: {exc}"
+    body = f"{head}\n\nFull log:\n{LOG_PATH}"
     try:
-        import ctypes  # type: ignore[import-not-found]
+        if sys.platform == "darwin":
+            import subprocess
 
-        head = f"{type(exc).__name__}: {exc}"
-        ctypes.windll.user32.MessageBoxW(
-            0,
-            f"{head}\n\nFull log:\n{LOG_PATH}",
-            "Markdown Viewer — error",
-            0x10,  # MB_ICONERROR
-        )
+            msg = body.replace("\\", "\\\\").replace('"', "'").replace("\n", "\r")
+            subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    f'display dialog "{msg}" with title "Markdown Viewer — error" '
+                    'buttons {"OK"} default button "OK" with icon stop',
+                ],
+                check=False,
+            )
+        elif os.name == "nt":
+            import ctypes  # type: ignore[import-not-found]
+
+            ctypes.windll.user32.MessageBoxW(
+                0, body, "Markdown Viewer — error", 0x10  # MB_ICONERROR
+            )
+        else:
+            sys.stderr.write(tb)
     except Exception:  # noqa: BLE001
         sys.stderr.write(tb)
 
@@ -176,10 +190,17 @@ class Api:
             return {"ok": False, "error": str(exc)}
 
     def reveal_in_explorer(self) -> dict:
+        """Reveal the file in the OS file manager (Finder / Explorer / default)."""
         import subprocess
 
+        path = str(self.file_path)
         try:
-            subprocess.Popen(["explorer", "/select,", str(self.file_path)])
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", path])  # reveal in Finder
+            elif os.name == "nt":
+                subprocess.Popen(["explorer", "/select,", path])
+            else:
+                subprocess.Popen(["xdg-open", str(self.file_path.parent)])
             return {"ok": True}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}
@@ -213,7 +234,7 @@ def build_index_html() -> str:
     </nav>
     <div class="actions">
       <button id="save" class="btn-primary" hidden>Save</button>
-      <button id="reveal" class="btn" title="Reveal in Explorer">📂</button>
+      <button id="reveal" class="btn" title="Reveal in file manager">📂</button>
       <button id="theme" class="btn" title="Toggle theme">🌓</button>
     </div>
   </header>

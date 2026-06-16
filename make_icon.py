@@ -5,6 +5,7 @@ Run once after install. Idempotent: overwrites the existing icon.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -19,6 +20,11 @@ FG = (255, 255, 255, 255)
 def _find_bold_font(size: int) -> ImageFont.FreeTypeFont:
     """Pick a bold sans-serif font available on Windows; fall back to default."""
     for name in (
+        # macOS (full paths)
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/Library/Fonts/Arial Bold.ttf",
+        # Windows (by name)
         "seguisb.ttf",      # Segoe UI Semibold
         "segoeuib.ttf",     # Segoe UI Bold
         "arialbd.ttf",      # Arial Bold
@@ -80,6 +86,33 @@ def _draw_badge(size: int) -> Image.Image:
     return img
 
 
+def _write_icns(out_icns: Path) -> None:
+    """Build a macOS .icns from a high-res render using the system iconutil."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    work = Path(tempfile.mkdtemp())
+    iconset = work / "icon.iconset"
+    iconset.mkdir(parents=True)
+    base = _draw_badge(1024)
+    # (pixel size, iconset filename) pairs Apple's iconutil expects.
+    specs = [
+        (16, "icon_16x16.png"), (32, "icon_16x16@2x.png"),
+        (32, "icon_32x32.png"), (64, "icon_32x32@2x.png"),
+        (128, "icon_128x128.png"), (256, "icon_128x128@2x.png"),
+        (256, "icon_256x256.png"), (512, "icon_256x256@2x.png"),
+        (512, "icon_512x512.png"), (1024, "icon_512x512@2x.png"),
+    ]
+    for px, fname in specs:
+        base.resize((px, px), Image.LANCZOS).save(iconset / fname)
+    subprocess.run(
+        ["iconutil", "-c", "icns", str(iconset), "-o", str(out_icns)], check=True
+    )
+    shutil.rmtree(work, ignore_errors=True)
+    print(f"Wrote {out_icns}")
+
+
 def main() -> None:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     sizes = [16, 24, 32, 48, 64, 128, 256]
@@ -91,6 +124,13 @@ def main() -> None:
         sizes=[(s, s) for s in sizes],
     )
     print(f"Wrote {OUT}")
+
+    # On macOS also emit an .icns for the .app bundle.
+    if sys.platform == "darwin":
+        try:
+            _write_icns(OUT.parent / "icon.icns")
+        except Exception as exc:  # noqa: BLE001
+            print(f"icns generation skipped: {exc}")
 
 
 if __name__ == "__main__":
